@@ -27,32 +27,32 @@ enum AppPhase: String, Equatable {
 }
 
 enum SoundTheme: String, CaseIterable, Identifiable, Codable {
-    case feltPiano
-    case windChime
-    case waterDrop
-    case singingBowl
+    case electricPiano
+    case harp
+    case celesta
+    case nylonGuitar
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .feltPiano: return "柔音钢琴"
-        case .windChime: return "轻柔风铃"
-        case .waterDrop: return "空灵水韵"
-        case .singingBowl: return "禅意颂钵"
+        case .electricPiano: return "柔音电钢"
+        case .harp: return "治愈竖琴"
+        case .celesta: return "清澈八音盒"
+        case .nylonGuitar: return "轻柔吉他"
         }
     }
 
     static func fromStoredValue(_ raw: String?) -> SoundTheme {
-        guard let raw else { return .feltPiano }
+        guard let raw else { return .electricPiano }
         if let exact = SoundTheme(rawValue: raw) {
             return exact
         }
-        // Migrate legacy stored values (wood/system removed)
+        // Migrate legacy sine-wave themes away from dull/woody tones
         switch raw {
-        case "chime": return .windChime
-        case "bowl": return .singingBowl
-        default: return .feltPiano
+        case "windChime", "chime": return .celesta
+        case "waterDrop": return .harp
+        default: return .electricPiano
         }
     }
 }

@@ -8,6 +8,10 @@ final class SoundEngine {
     private var activePlayer: AVAudioPlayer?
     private var cache: [String: Data] = [:]
 
+    private static let dlsBankURL = URL(
+        fileURLWithPath: "/System/Library/Components/CoreAudio.component/Contents/Resources/gs_instruments.dls"
+    )
+
     private init() {}
 
     func play(cue: SoundCue, theme: SoundTheme, volume: Double) {
@@ -17,16 +21,21 @@ final class SoundEngine {
         guard clampedVol > 0.005 else { return }
 
         let key = "\(theme.rawValue)_\(cueKey(cue))"
-        let wavData: Data
+        let audioData: Data
         if let cached = cache[key] {
-            wavData = cached
+            audioData = cached
+        } else if let rendered = renderRealInstrumentWAV(cue: cue, theme: theme) {
+            cache[key] = rendered
+            audioData = rendered
+        } else if let fallback = loadSystemGentleTone(cue: cue) {
+            cache[key] = fallback
+            audioData = fallback
         } else {
-            wavData = synthesizeStereoWAV(cue: cue, theme: theme)
-            cache[key] = wavData
+            return
         }
 
         do {
-            let player = try AVAudioPlayer(data: wavData)
+            let player = try AVAudioPlayer(data: audioData)
             player.volume = clampedVol
             player.prepareToPlay()
             player.play()
@@ -49,247 +58,236 @@ final class SoundEngine {
         }
     }
 
-    private struct SoftNote {
-        let freq: Double
+    // MARK: - Real Sampled Instrument Rendering (macOS built-in GS DLS SoundBank + Hall Reverb)
+
+    private struct MidiEvent {
+        let note: UInt8
         let startTime: Double
-        let duration: Double
-        let attack: Double
-        let decayRate: Double
-        let amplitude: Double
-        let pan: Double // -0.5 left to +0.5 right
-        let pitchGlide: Double // e.g., -0.025 means starts 2.5% lower and gently rises
-        let glideTime: Double
-        let detuneHz: Double // gentle stereo shimmer
-        let harmonics: [(ratio: Double, weight: Double, extraDecay: Double)]
+        let holdDuration: Double
+        let velocity: UInt8
     }
 
-    private func synthesizeStereoWAV(cue: SoundCue, theme: SoundTheme) -> Data {
-        let sampleRate: Double = 44100
-        let notes: [SoftNote]
-
+    private func gmProgram(for theme: SoundTheme) -> UInt8 {
         switch theme {
-        case .feltPiano:
-            // Warm, velvety felt-damped piano harmonics (heavily rolled-off highs)
-            let harm: [(Double, Double, Double)] = [
-                (1.0, 1.0, 0.0),
-                (2.0, 0.16, 1.4),
-                (3.0, 0.035, 3.0)
-            ]
-            switch cue {
-            case .microBreakStart:
-                // Soft warm descending A4 -> E4 -> C4 ("close your eyes & rest")
-                notes = [
-                    SoftNote(freq: 440.00, startTime: 0.00, duration: 1.9, attack: 0.032, decayRate: 1.7, amplitude: 0.34, pan: -0.15, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.25, harmonics: harm),
-                    SoftNote(freq: 329.63, startTime: 0.24, duration: 2.1, attack: 0.035, decayRate: 1.5, amplitude: 0.34, pan: 0.15, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.25, harmonics: harm),
-                    SoftNote(freq: 261.63, startTime: 0.48, duration: 2.3, attack: 0.040, decayRate: 1.3, amplitude: 0.32, pan: 0.0, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.20, harmonics: harm)
+        case .electricPiano: return 4   // Rhodes Electric Piano 1
+        case .harp:          return 46  // Orchestral Harp
+        case .celesta:       return 8   // Celesta (delicate music-box tone)
+        case .nylonGuitar:   return 24  // Acoustic Guitar (Nylon)
+        }
+    }
+
+    private func reverbWetMix(for theme: SoundTheme) -> Float {
+        switch theme {
+        case .electricPiano: return 28
+        case .harp:          return 38
+        case .celesta:       return 35
+        case .nylonGuitar:   return 26
+        }
+    }
+
+    private func musicalEvents(cue: SoundCue, theme: SoundTheme) -> [MidiEvent] {
+        // Transpose slightly upward for Celesta so it shimmers delicately
+        let shift: Int = (theme == .celesta) ? 12 : 0
+        func n(_ midi: Int) -> UInt8 { UInt8(max(36, min(96, midi + shift))) }
+
+        switch cue {
+        case .microBreakStart:
+            // Warm settling descending motif (E5 -> B4 -> G4 -> E4 or soft Fmaj7)
+            switch theme {
+            case .electricPiano:
+                return [
+                    MidiEvent(note: n(60), startTime: 0.00, holdDuration: 1.9, velocity: 54), // C4
+                    MidiEvent(note: n(67), startTime: 0.05, holdDuration: 1.8, velocity: 56), // G4
+                    MidiEvent(note: n(71), startTime: 0.14, holdDuration: 1.8, velocity: 58), // B4
+                    MidiEvent(note: n(76), startTime: 0.24, holdDuration: 1.7, velocity: 54), // E5
+                    MidiEvent(note: n(74), startTime: 0.58, holdDuration: 1.6, velocity: 48)  // D5 (soft sigh down)
                 ]
-            case .microBreakEnd:
-                // Gentle warm ascending C4 -> G4 -> D5 ("gently resume")
-                notes = [
-                    SoftNote(freq: 261.63, startTime: 0.00, duration: 1.5, attack: 0.030, decayRate: 2.0, amplitude: 0.30, pan: -0.12, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.20, harmonics: harm),
-                    SoftNote(freq: 392.00, startTime: 0.18, duration: 1.7, attack: 0.030, decayRate: 1.8, amplitude: 0.32, pan: 0.12, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.25, harmonics: harm),
-                    SoftNote(freq: 587.33, startTime: 0.36, duration: 1.9, attack: 0.035, decayRate: 1.7, amplitude: 0.24, pan: 0.0, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.30, harmonics: harm)
+            case .harp:
+                return [
+                    MidiEvent(note: n(76), startTime: 0.00, holdDuration: 1.7, velocity: 62), // E5
+                    MidiEvent(note: n(71), startTime: 0.14, holdDuration: 1.7, velocity: 58), // B4
+                    MidiEvent(note: n(67), startTime: 0.28, holdDuration: 1.8, velocity: 56), // G4
+                    MidiEvent(note: n(64), startTime: 0.42, holdDuration: 1.9, velocity: 54)  // E4
                 ]
-            case .phaseComplete:
-                // Lush warm Cmaj9 chord roll
-                notes = [
-                    SoftNote(freq: 261.63, startTime: 0.00, duration: 2.6, attack: 0.038, decayRate: 1.2, amplitude: 0.30, pan: -0.22, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.20, harmonics: harm),
-                    SoftNote(freq: 392.00, startTime: 0.16, duration: 2.5, attack: 0.035, decayRate: 1.25, amplitude: 0.28, pan: -0.08, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.22, harmonics: harm),
-                    SoftNote(freq: 493.88, startTime: 0.32, duration: 2.5, attack: 0.035, decayRate: 1.3, amplitude: 0.25, pan: 0.08, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.25, harmonics: harm),
-                    SoftNote(freq: 587.33, startTime: 0.48, duration: 2.6, attack: 0.040, decayRate: 1.3, amplitude: 0.22, pan: 0.22, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.30, harmonics: harm)
+            case .celesta:
+                return [
+                    MidiEvent(note: n(69), startTime: 0.00, holdDuration: 1.5, velocity: 58), // A5
+                    MidiEvent(note: n(64), startTime: 0.18, holdDuration: 1.6, velocity: 55), // E5
+                    MidiEvent(note: n(60), startTime: 0.36, holdDuration: 1.8, velocity: 52)  // C5
+                ]
+            case .nylonGuitar:
+                return [
+                    MidiEvent(note: n(60), startTime: 0.00, holdDuration: 1.8, velocity: 58), // C4
+                    MidiEvent(note: n(64), startTime: 0.11, holdDuration: 1.7, velocity: 56), // E4
+                    MidiEvent(note: n(67), startTime: 0.22, holdDuration: 1.7, velocity: 58), // G4
+                    MidiEvent(note: n(71), startTime: 0.33, holdDuration: 1.7, velocity: 54)  // B4
                 ]
             }
 
-        case .windChime:
-            // Airy, silky soft pentatonic chimes (warm register, never piercing)
-            let harm: [(Double, Double, Double)] = [
-                (1.0, 1.0, 0.0),
-                (2.0, 0.12, 2.2),
-                (3.0, 0.02, 4.5)
+        case .microBreakEnd:
+            // Light, uplifting ascending 3-note prompt ("open eyes & resume")
+            return [
+                MidiEvent(note: n(60), startTime: 0.00, holdDuration: 1.3, velocity: 54), // C4
+                MidiEvent(note: n(67), startTime: 0.14, holdDuration: 1.4, velocity: 58), // G4
+                MidiEvent(note: n(72), startTime: 0.28, holdDuration: 1.5, velocity: 56)  // C5
             ]
-            switch cue {
-            case .microBreakStart:
-                notes = [
-                    SoftNote(freq: 659.25, startTime: 0.00, duration: 1.9, attack: 0.045, decayRate: 1.8, amplitude: 0.28, pan: -0.22, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.45, harmonics: harm),
-                    SoftNote(freq: 493.88, startTime: 0.28, duration: 2.2, attack: 0.050, decayRate: 1.5, amplitude: 0.30, pan: 0.22, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.40, harmonics: harm)
-                ]
-            case .microBreakEnd:
-                notes = [
-                    SoftNote(freq: 493.88, startTime: 0.00, duration: 1.4, attack: 0.040, decayRate: 2.1, amplitude: 0.26, pan: -0.18, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.35, harmonics: harm),
-                    SoftNote(freq: 659.25, startTime: 0.18, duration: 1.7, attack: 0.045, decayRate: 1.9, amplitude: 0.26, pan: 0.18, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.45, harmonics: harm)
-                ]
-            case .phaseComplete:
-                notes = [
-                    SoftNote(freq: 493.88, startTime: 0.00, duration: 2.2, attack: 0.045, decayRate: 1.5, amplitude: 0.25, pan: -0.25, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.35, harmonics: harm),
-                    SoftNote(freq: 587.33, startTime: 0.18, duration: 2.2, attack: 0.045, decayRate: 1.5, amplitude: 0.25, pan: -0.08, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.40, harmonics: harm),
-                    SoftNote(freq: 659.25, startTime: 0.36, duration: 2.3, attack: 0.050, decayRate: 1.45, amplitude: 0.24, pan: 0.10, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.45, harmonics: harm),
-                    SoftNote(freq: 739.99, startTime: 0.54, duration: 2.5, attack: 0.055, decayRate: 1.4, amplitude: 0.22, pan: 0.25, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.50, harmonics: harm)
-                ]
-            }
 
-        case .waterDrop:
-            // Serene soft water/kalimba droplets with gentle upward resonance glide
-            let harm: [(Double, Double, Double)] = [
-                (1.0, 1.0, 0.0),
-                (2.0, 0.08, 3.5)
+        case .phaseComplete:
+            // Lush, serene Cmaj9 resolving arpeggio
+            return [
+                MidiEvent(note: n(60), startTime: 0.00, holdDuration: 2.3, velocity: 56), // C4
+                MidiEvent(note: n(64), startTime: 0.12, holdDuration: 2.2, velocity: 56), // E4
+                MidiEvent(note: n(67), startTime: 0.24, holdDuration: 2.2, velocity: 58), // G4
+                MidiEvent(note: n(71), startTime: 0.36, holdDuration: 2.1, velocity: 58), // B4
+                MidiEvent(note: n(74), startTime: 0.48, holdDuration: 2.1, velocity: 56), // D5
+                MidiEvent(note: n(79), startTime: 0.62, holdDuration: 2.2, velocity: 52)  // G5
             ]
-            switch cue {
-            case .microBreakStart:
-                notes = [
-                    SoftNote(freq: 587.33, startTime: 0.00, duration: 1.4, attack: 0.025, decayRate: 2.6, amplitude: 0.32, pan: -0.18, pitchGlide: -0.025, glideTime: 0.045, detuneHz: 0.15, harmonics: harm),
-                    SoftNote(freq: 440.00, startTime: 0.28, duration: 1.7, attack: 0.028, decayRate: 2.2, amplitude: 0.34, pan: 0.18, pitchGlide: -0.025, glideTime: 0.050, detuneHz: 0.15, harmonics: harm)
-                ]
-            case .microBreakEnd:
-                notes = [
-                    SoftNote(freq: 440.00, startTime: 0.00, duration: 1.3, attack: 0.025, decayRate: 2.7, amplitude: 0.30, pan: -0.15, pitchGlide: -0.025, glideTime: 0.040, detuneHz: 0.15, harmonics: harm),
-                    SoftNote(freq: 587.33, startTime: 0.20, duration: 1.5, attack: 0.028, decayRate: 2.4, amplitude: 0.30, pan: 0.15, pitchGlide: -0.025, glideTime: 0.045, detuneHz: 0.15, harmonics: harm)
-                ]
-            case .phaseComplete:
-                notes = [
-                    SoftNote(freq: 440.00, startTime: 0.00, duration: 1.7, attack: 0.025, decayRate: 2.2, amplitude: 0.30, pan: -0.22, pitchGlide: -0.025, glideTime: 0.045, detuneHz: 0.15, harmonics: harm),
-                    SoftNote(freq: 587.33, startTime: 0.20, duration: 1.8, attack: 0.028, decayRate: 2.1, amplitude: 0.30, pan: 0.0, pitchGlide: -0.025, glideTime: 0.045, detuneHz: 0.15, harmonics: harm),
-                    SoftNote(freq: 739.99, startTime: 0.40, duration: 2.0, attack: 0.030, decayRate: 2.0, amplitude: 0.26, pan: 0.22, pitchGlide: -0.020, glideTime: 0.045, detuneHz: 0.15, harmonics: harm)
-                ]
-            }
+        }
+    }
 
-        case .singingBowl:
-            // Deep, warm, soothing meditation bowl (low-mid fundamental, zero metallic harshness)
-            let harm: [(Double, Double, Double)] = [
-                (1.0, 1.0, 0.0),
-                (1.5, 0.10, 1.2),
-                (2.0, 0.08, 1.8)
-            ]
-            switch cue {
-            case .microBreakStart:
-                notes = [
-                    SoftNote(freq: 288.0, startTime: 0.00, duration: 2.8, attack: 0.095, decayRate: 1.15, amplitude: 0.38, pan: 0.0, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.75, harmonics: harm)
-                ]
-            case .microBreakEnd:
-                notes = [
-                    SoftNote(freq: 384.0, startTime: 0.00, duration: 2.0, attack: 0.080, decayRate: 1.60, amplitude: 0.32, pan: 0.0, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.65, harmonics: harm)
-                ]
-            case .phaseComplete:
-                notes = [
-                    SoftNote(freq: 256.0, startTime: 0.00, duration: 3.0, attack: 0.100, decayRate: 1.05, amplitude: 0.34, pan: -0.15, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.60, harmonics: harm),
-                    SoftNote(freq: 384.0, startTime: 0.38, duration: 2.8, attack: 0.095, decayRate: 1.15, amplitude: 0.28, pan: 0.15, pitchGlide: 0, glideTime: 0.01, detuneHz: 0.70, harmonics: harm)
-                ]
-            }
+    private func renderRealInstrumentWAV(cue: SoundCue, theme: SoundTheme) -> Data? {
+        guard FileManager.default.fileExists(atPath: Self.dlsBankURL.path) else {
+            return nil
         }
 
-        let reverbTailSeconds = 0.55
-        let baseDuration = notes.map { $0.startTime + $0.duration }.max() ?? 1.0
-        let totalSamples = Int(ceil((baseDuration + reverbTailSeconds) * sampleRate))
+        let sampleRate: Double = 44100
+        let engine = AVAudioEngine()
+        let sampler = AVAudioUnitSampler()
+        let reverb = AVAudioUnitReverb()
+        reverb.loadFactoryPreset(.mediumHall)
+        reverb.wetDryMix = reverbWetMix(for: theme)
 
-        var dryL = [Double](repeating: 0.0, count: totalSamples)
-        var dryR = [Double](repeating: 0.0, count: totalSamples)
+        engine.attach(sampler)
+        engine.attach(reverb)
 
-        for note in notes {
-            let startIdx = Int(note.startTime * sampleRate)
-            let count = Int(note.duration * sampleRate)
-            let gainL = cos((note.pan + 0.5) * .pi * 0.5)
-            let gainR = sin((note.pan + 0.5) * .pi * 0.5)
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2) else {
+            return nil
+        }
+        engine.connect(sampler, to: reverb, format: format)
+        engine.connect(reverb, to: engine.mainMixerNode, format: format)
 
-            var phaseL = 0.0
-            var phaseR = 0.0
-            let dt = 1.0 / sampleRate
+        do {
+            try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 4096)
+            try engine.start()
+            try sampler.loadSoundBankInstrument(
+                at: Self.dlsBankURL,
+                program: gmProgram(for: theme),
+                bankMSB: UInt8(kAUSampler_DefaultMelodicBankMSB),
+                bankLSB: UInt8(kAUSampler_DefaultBankLSB)
+            )
+        } catch {
+            engine.stop()
+            return nil
+        }
 
-            for i in 0..<count {
-                let idx = startIdx + i
-                if idx >= totalSamples { break }
-                let t = Double(i) * dt
+        let events = musicalEvents(cue: cue, theme: theme)
+        let tailSeconds = 1.15
+        let maxEnd = events.map { $0.startTime + $0.holdDuration }.max() ?? 1.8
+        let totalSeconds = maxEnd + tailSeconds
+        let totalFrames = AVAudioFrameCount(ceil(totalSeconds * sampleRate))
 
-                // Raised-cosine smooth attack -> zero click
-                let attackEnv: Double
-                if t < note.attack {
-                    attackEnv = 0.5 * (1.0 - cos(.pi * t / note.attack))
+        // Build sorted note-on and note-off schedule
+        struct Action {
+            let time: Double
+            let isOn: Bool
+            let note: UInt8
+            let velocity: UInt8
+        }
+        var schedule: [Action] = []
+        for e in events {
+            schedule.append(Action(time: e.startTime, isOn: true, note: e.note, velocity: e.velocity))
+            schedule.append(Action(time: e.startTime + e.holdDuration, isOn: false, note: e.note, velocity: 0))
+        }
+        schedule.sort { $0.time < $1.time }
+
+        guard let renderBuf = AVAudioPCMBuffer(
+            pcmFormat: engine.manualRenderingFormat,
+            frameCapacity: engine.manualRenderingMaximumFrameCount
+        ) else {
+            engine.stop()
+            return nil
+        }
+
+        var left = [Double]()
+        var right = [Double]()
+        left.reserveCapacity(Int(totalFrames))
+        right.reserveCapacity(Int(totalFrames))
+
+        var actionIdx = 0
+        var renderedFrames: AVAudioFrameCount = 0
+        let chunkFrames: AVAudioFrameCount = 256
+
+        while renderedFrames < totalFrames {
+            let nowSec = Double(renderedFrames) / sampleRate
+            while actionIdx < schedule.count && schedule[actionIdx].time <= nowSec {
+                let act = schedule[actionIdx]
+                if act.isOn {
+                    sampler.startNote(act.note, withVelocity: act.velocity, onChannel: 0)
                 } else {
-                    attackEnv = 1.0
+                    sampler.stopNote(act.note, onChannel: 0)
                 }
+                actionIdx += 1
+            }
 
-                // Gentle pitch glide if enabled
-                let freqNow: Double
-                if note.pitchGlide != 0 {
-                    let g = exp(-t / max(0.005, note.glideTime))
-                    freqNow = note.freq * (1.0 + note.pitchGlide * g)
-                } else {
-                    freqNow = note.freq
+            let toRender = min(chunkFrames, totalFrames - renderedFrames)
+            do {
+                let status = try engine.renderOffline(toRender, to: renderBuf)
+                guard status == .success,
+                      let ch0 = renderBuf.floatChannelData?[0],
+                      let ch1 = renderBuf.floatChannelData?[1] else {
+                    break
                 }
-
-                phaseL += 2.0 * .pi * (freqNow - note.detuneHz * 0.5) * dt
-                phaseR += 2.0 * .pi * (freqNow + note.detuneHz * 0.5) * dt
-
-                var sampleL = 0.0
-                var sampleR = 0.0
-                for h in note.harmonics {
-                    let hEnv = exp(-(note.decayRate + h.extraDecay) * t)
-                    sampleL += sin(phaseL * h.ratio) * h.weight * hEnv
-                    sampleR += sin(phaseR * h.ratio) * h.weight * hEnv
+                let n = Int(renderBuf.frameLength)
+                for i in 0..<n {
+                    left.append(Double(ch0[i]))
+                    right.append(Double(ch1[i]))
                 }
-
-                let env = attackEnv * note.amplitude
-                dryL[idx] += sampleL * env * gainL
-                dryR[idx] += sampleR * env * gainR
+                renderedFrames += renderBuf.frameLength
+            } catch {
+                break
             }
         }
 
-        // Add subtle warm stereo ambient reverb (diffused multi-tap + gentle low-pass)
-        var outL = dryL
-        var outR = dryR
-        let taps: [(delaySec: Double, gainSame: Double, gainCross: Double)] = [
-            (0.085, 0.10, 0.16),
-            (0.175, 0.12, 0.08),
-            (0.295, 0.06, 0.09),
-            (0.420, 0.05, 0.04)
-        ]
+        engine.stop()
 
-        var wetL = [Double](repeating: 0.0, count: totalSamples)
-        var wetR = [Double](repeating: 0.0, count: totalSamples)
-        for tap in taps {
-            let offset = Int(tap.delaySec * sampleRate)
-            if offset >= totalSamples { continue }
-            for i in offset..<totalSamples {
-                wetL[i] += dryL[i - offset] * tap.gainSame + dryR[i - offset] * tap.gainCross
-                wetR[i] += dryR[i - offset] * tap.gainSame + dryL[i - offset] * tap.gainCross
-            }
-        }
+        guard !left.isEmpty else { return nil }
 
-        // One-pole low-pass filter on reverb wet signal for silky warmth
-        var lpL = 0.0
-        var lpR = 0.0
-        let alpha = 0.22
-        for i in 0..<totalSamples {
-            lpL += alpha * (wetL[i] - lpL)
-            lpR += alpha * (wetR[i] - lpR)
-            outL[i] += lpL
-            outR[i] += lpR
-        }
-
-        // Smooth fade-out at end of buffer to guarantee zero tail click
-        let fadeSamples = min(Int(0.18 * sampleRate), totalSamples / 4)
+        // Smooth fade-out at tail to eliminate any click
+        let fadeSamples = min(Int(0.25 * sampleRate), left.count / 4)
         if fadeSamples > 0 {
             for i in 0..<fadeSamples {
-                let idx = totalSamples - fadeSamples + i
+                let idx = left.count - fadeSamples + i
                 let factor = 0.5 * (1.0 + cos(.pi * Double(i) / Double(fadeSamples)))
-                outL[idx] *= factor
-                outR[idx] *= factor
+                left[idx] *= factor
+                right[idx] *= factor
             }
         }
 
-        // Gentle peak normalization with generous soft headroom (max 0.58)
+        // Normalize to a comfortable, gentle loudness ceiling (0.64)
         var peak = 0.0
-        for i in 0..<totalSamples {
-            peak = max(peak, abs(outL[i]), abs(outR[i]))
+        for i in 0..<left.count {
+            peak = max(peak, abs(left[i]), abs(right[i]))
         }
-        let targetPeak = 0.56
-        if peak > targetPeak {
-            let scale = targetPeak / peak
-            for i in 0..<totalSamples {
-                outL[i] *= scale
-                outR[i] *= scale
+        if peak > 0.0001 {
+            let scale = 0.64 / peak
+            for i in 0..<left.count {
+                left[i] *= scale
+                right[i] *= scale
             }
         }
 
-        return encodeStereoPCM16WAV(left: outL, right: outR, sampleRate: Int(sampleRate))
+        return encodeStereoPCM16WAV(left: left, right: right, sampleRate: Int(sampleRate))
+    }
+
+    private func loadSystemGentleTone(cue: SoundCue) -> Data? {
+        let base = "/System/Library/PrivateFrameworks/ToneLibrary.framework/Versions/A/Resources/AlertTones/Modern"
+        let filename: String
+        switch cue {
+        case .microBreakStart: filename = "Aurora.m4r"
+        case .microBreakEnd:   filename = "Circles.m4r"
+        case .phaseComplete:   filename = "Chord.m4r"
+        }
+        return try? Data(contentsOf: URL(fileURLWithPath: "\(base)/\(filename)"))
     }
 
     private func encodeStereoPCM16WAV(left: [Double], right: [Double], sampleRate: Int) -> Data {
