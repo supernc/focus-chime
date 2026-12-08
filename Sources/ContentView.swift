@@ -367,14 +367,16 @@ struct SettingsSheetView: View {
                                         Text(presetShortDesc(preset))
                                             .font(.system(size: 10))
                                             .foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                                     .padding(9)
                                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
+                        .fixedSize(horizontal: false, vertical: true)
                     }
 
                     // Timing controls

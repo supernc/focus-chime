@@ -37,7 +37,7 @@ struct DailyFocusStat: Identifiable {
 final class FocusStatsStore: ObservableObject {
     @Published private(set) var records: [FocusSessionRecord] = []
 
-    private let fileURL: URL
+    private let fileURL: URL?
 
     init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -46,6 +46,11 @@ final class FocusStatsStore: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         self.fileURL = dir.appendingPathComponent("stats.json")
         load()
+    }
+
+    init(previewRecords: [FocusSessionRecord]) {
+        self.fileURL = nil
+        self.records = previewRecords.sorted { $0.endDate > $1.endDate }
     }
 
     func addRecord(
@@ -150,7 +155,7 @@ final class FocusStatsStore: ObservableObject {
     // MARK: - Persistence
 
     private func load() {
-        guard let data = try? Data(contentsOf: fileURL) else { return }
+        guard let fileURL, let data = try? Data(contentsOf: fileURL) else { return }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         if let decoded = try? decoder.decode([FocusSessionRecord].self, from: data) {
@@ -159,6 +164,7 @@ final class FocusStatsStore: ObservableObject {
     }
 
     private func save() {
+        guard let fileURL else { return }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601

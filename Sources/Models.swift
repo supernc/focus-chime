@@ -103,13 +103,15 @@ final class FocusSettings: ObservableObject {
         static let alwaysOnTop = "fc.alwaysOnTop"
     }
 
+    private let defaults: UserDefaults
+
     @Published var minIntervalSeconds: Int {
         didSet {
             if minIntervalSeconds < 5 { minIntervalSeconds = 5 }
             if maxIntervalSeconds < minIntervalSeconds {
                 maxIntervalSeconds = minIntervalSeconds
             }
-            UserDefaults.standard.set(minIntervalSeconds, forKey: Keys.minIntervalSeconds)
+            defaults.set(minIntervalSeconds, forKey: Keys.minIntervalSeconds)
         }
     }
 
@@ -118,7 +120,7 @@ final class FocusSettings: ObservableObject {
             if maxIntervalSeconds < minIntervalSeconds {
                 maxIntervalSeconds = minIntervalSeconds
             }
-            UserDefaults.standard.set(maxIntervalSeconds, forKey: Keys.maxIntervalSeconds)
+            defaults.set(maxIntervalSeconds, forKey: Keys.maxIntervalSeconds)
         }
     }
 
@@ -126,7 +128,7 @@ final class FocusSettings: ObservableObject {
         didSet {
             if microBreakSeconds < 3 { microBreakSeconds = 3 }
             if microBreakSeconds > 120 { microBreakSeconds = 120 }
-            UserDefaults.standard.set(microBreakSeconds, forKey: Keys.microBreakSeconds)
+            defaults.set(microBreakSeconds, forKey: Keys.microBreakSeconds)
         }
     }
 
@@ -134,7 +136,7 @@ final class FocusSettings: ObservableObject {
         didSet {
             if focusDurationMinutes < 1 { focusDurationMinutes = 1 }
             if focusDurationMinutes > 180 { focusDurationMinutes = 180 }
-            UserDefaults.standard.set(focusDurationMinutes, forKey: Keys.focusDurationMinutes)
+            defaults.set(focusDurationMinutes, forKey: Keys.focusDurationMinutes)
         }
     }
 
@@ -142,48 +144,49 @@ final class FocusSettings: ObservableObject {
         didSet {
             if longBreakMinutes < 1 { longBreakMinutes = 1 }
             if longBreakMinutes > 60 { longBreakMinutes = 60 }
-            UserDefaults.standard.set(longBreakMinutes, forKey: Keys.longBreakMinutes)
+            defaults.set(longBreakMinutes, forKey: Keys.longBreakMinutes)
         }
     }
 
     @Published var soundTheme: SoundTheme {
         didSet {
-            UserDefaults.standard.set(soundTheme.rawValue, forKey: Keys.soundTheme)
+            defaults.set(soundTheme.rawValue, forKey: Keys.soundTheme)
         }
     }
 
     @Published var soundVolume: Double {
         didSet {
-            UserDefaults.standard.set(soundVolume, forKey: Keys.soundVolume)
+            defaults.set(soundVolume, forKey: Keys.soundVolume)
         }
     }
 
     @Published var showFloatingHUD: Bool {
         didSet {
-            UserDefaults.standard.set(showFloatingHUD, forKey: Keys.showFloatingHUD)
+            defaults.set(showFloatingHUD, forKey: Keys.showFloatingHUD)
         }
     }
 
     @Published var autoStartNextCycle: Bool {
         didSet {
-            UserDefaults.standard.set(autoStartNextCycle, forKey: Keys.autoStartNextCycle)
+            defaults.set(autoStartNextCycle, forKey: Keys.autoStartNextCycle)
         }
     }
 
     @Published var isDemoMode: Bool {
         didSet {
-            UserDefaults.standard.set(isDemoMode, forKey: Keys.demoMode)
+            defaults.set(isDemoMode, forKey: Keys.demoMode)
         }
     }
 
     @Published var isAlwaysOnTop: Bool {
         didSet {
-            UserDefaults.standard.set(isAlwaysOnTop, forKey: Keys.alwaysOnTop)
+            defaults.set(isAlwaysOnTop, forKey: Keys.alwaysOnTop)
         }
     }
 
-    init() {
-        let ud = UserDefaults.standard
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let ud = defaults
         let savedMin = ud.integer(forKey: Keys.minIntervalSeconds)
         let savedMax = ud.integer(forKey: Keys.maxIntervalSeconds)
         let savedMicro = ud.integer(forKey: Keys.microBreakSeconds)

@@ -2,6 +2,31 @@
 
 一款极简、原生开发的 macOS「随机提示音」专注计时器，基于神经科学中的 **Gap Effect（清醒微歇 / 神经回放）** 与 **90/20 次昼夜节律** 理念打造。
 
+## 界面预览
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/main-focus.png" alt="主计时界面" width="320" /><br />
+      <sub><b>专注计时主界面</b>（隐藏随机响铃倒计时，支持暂停 / 结束与窗口置顶）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/micro-break.png" alt="闭眼微歇与顶部轻浮窗" width="320" /><br />
+      <sub><b>闭眼微歇 &amp; 顶部轻浮窗</b>（不抢输入焦点，听音自动恢复专注）</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/settings.png" alt="参数与轻柔提示音设置" width="340" /><br />
+      <sub><b>设置面板</b>（时间节奏、一轮后是否续轮、4 套轻柔立体声提示音）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/stats.png" alt="专注统计记录" width="340" /><br />
+      <sub><b>专注统计记录</b>（今日/累计时长、近 7 天柱状趋势与历史明细）</sub>
+    </td>
+  </tr>
+</table>
+
 ## 核心特性
 
 - **随机间隔微歇**：专注期间按设定区间（默认 `3–5 分钟`）随机响起轻柔提示音，自动进入 `10 秒` 闭眼微歇，结束后轻音唤醒继续专注；不暴露下一次响铃倒计时，避免预期焦虑。
@@ -40,6 +65,7 @@ chmod +x build.sh
 │   ├── SoundEngine.swift       # 立体声轻柔提示音实时合成引擎
 │   ├── StatsStore.swift        # 专注统计数据存储与汇总
 │   └── StatsView.swift         # 专注统计与近 7 天趋势界面
+├── docs/screenshots/           # 界面截图
 ├── generate_icon.swift         # 应用图标生成脚本
 └── build.sh                    # 一键编译、签名与安装脚本
 ```

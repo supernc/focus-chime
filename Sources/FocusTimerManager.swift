@@ -219,6 +219,26 @@ final class FocusTimerManager: ObservableObject {
         enterMicroBreak()
     }
 
+    func setPreviewState(
+        phase: AppPhase,
+        isPaused: Bool = false,
+        cycleNumber: Int = 1,
+        microBreakCount: Int = 0,
+        focusRemaining: TimeInterval? = nil,
+        microBreakRemaining: TimeInterval? = nil,
+        longBreakRemaining: TimeInterval? = nil
+    ) {
+        stopTicker()
+        self.phase = phase
+        self.isPaused = isPaused
+        self.cycleNumber = cycleNumber
+        self.microBreakCount = microBreakCount
+        if let f = focusRemaining { self.focusRemaining = f }
+        if let m = microBreakRemaining { self.microBreakRemaining = m }
+        if let l = longBreakRemaining { self.longBreakRemaining = l }
+        updateProgress()
+    }
+
     // MARK: - Internal Scheduling
 
     private func flushCurrentFocusRecord(completed: Bool) {
